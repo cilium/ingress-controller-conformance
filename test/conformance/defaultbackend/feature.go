@@ -17,11 +17,16 @@ limitations under the License.
 package defaultbackend
 
 import (
+	"context"
 	"fmt"
+	"net/http"
+	"time"
 
 	"github.com/cucumber/godog"
 	"github.com/cucumber/messages-go/v10"
+	"k8s.io/apimachinery/pkg/util/wait"
 
+	testhttp "sigs.k8s.io/ingress-controller-conformance/test/http"
 	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 	tstate "sigs.k8s.io/ingress-controller-conformance/test/state"
 )
@@ -38,6 +43,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^a new random namespace$`, aNewRandomNamespace)
 	ctx.Step(`^an Ingress resource named "([^"]*)" with this spec:$`, anIngressResourceNamedWithThisSpec)
 	ctx.Step(`^The Ingress status shows the IP address or FQDN where it is exposed$`, theIngressStatusShowsTheIPAddressOrFQDNWhereItIsExposed)
+	ctx.Step(`^the default backend "([^"]*)" is reachable at http:\/\/"([^"]*)"\/"([^"]*)"$`, theDefaultBackendIsReachableAtHttp)
 	ctx.Step(`^I send a "([^"]*)" request to http:\/\/"([^"]*)"\/"([^"]*)"$`, iSendARequestToHttp)
 	ctx.Step(`^the response status-code must be (\d+)$`, theResponseStatuscodeMustBe)
 	ctx.Step(`^the response must be served by the "([^"]*)" service$`, theResponseMustBeServedByTheService)
@@ -53,10 +59,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		// delete namespace and all the content only if there was no failure
-		if err == nil {
-			_ = kubernetes.DeleteNamespace(kubernetes.KubeClient, state.Namespace)
-		}
+		state.Cleanup(err)
 	})
 }
 
@@ -110,7 +113,15 @@ func theResponseStatuscodeMustBe(statusCode int) error {
 }
 
 func theResponseMustBeServedByTheService(service string) error {
-	return state.AssertServedBy(service)
+	if err := state.AssertServedBy(service); err != nil {
+		return err
+	}
+	req := state.CapturedRequest
+	if req.Namespace != state.Namespace || req.Ingress != state.IngressName {
+		return fmt.Errorf("expected service %q from Ingress %s/%s, but got %s/%s",
+			service, state.Namespace, state.IngressName, req.Namespace, req.Ingress)
+	}
+	return nil
 }
 
 func theResponseProtoMustBe(proto string) error {
@@ -163,5 +174,41 @@ func assertHeaderTable(headerTable *messages.PickleStepArgument_PickleTable, ass
 		}
 	}
 
+	return nil
+}
+
+func theDefaultBackendIsReachableAtHttp(service, hostname, path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return waitForDefaultBackend(ctx, state, service, hostname, path)
+}
+
+func waitForDefaultBackend(ctx context.Context, scenario *tstate.Scenario, service, hostname, path string) error {
+	// Neither Ingress status nor ready endpoints prove the shared route was
+	// updated. Sample fresh connections so that one updated proxy isn't enough
+	// when a subsequent probe still hits the previous scenario's catch-all.
+	const requiredMatches = 3
+	matches := 0
+	lastMismatch := "no probe completed"
+	err := wait.PollImmediateUntil(250*time.Millisecond, func() (bool, error) {
+		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		req, res, err := testhttp.CaptureRoundTripContext(probeCtx, http.MethodGet, "http", hostname, path, scenario.IPOrFQDN)
+		switch {
+		case err != nil:
+			lastMismatch = err.Error()
+		case res.StatusCode == http.StatusOK && req.Namespace == scenario.Namespace && req.Ingress == scenario.IngressName && req.Service == service:
+			matches++
+			return matches == requiredMatches, nil
+		default:
+			lastMismatch = fmt.Sprintf("HTTP %d from namespace %q, Ingress %q, service %q", res.StatusCode, req.Namespace, req.Ingress, req.Service)
+		}
+		matches = 0
+		return false, nil
+	}, ctx.Done())
+	if err != nil {
+		return fmt.Errorf("wait for default backend %s/%s (Ingress %s) at %s, host %q, path %q: %w; last mismatch: %s",
+			scenario.Namespace, service, scenario.IngressName, scenario.IPOrFQDN, hostname, path, err, lastMismatch)
+	}
 	return nil
 }

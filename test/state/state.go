@@ -17,11 +17,15 @@ limitations under the License.
 package state
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
+	"k8s.io/klog/v2"
+
 	"sigs.k8s.io/ingress-controller-conformance/test/http"
+	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 )
 
 var (
@@ -44,6 +48,20 @@ type Scenario struct {
 // New creates a new state to use in a test Scenario
 func New() *Scenario {
 	return &Scenario{}
+}
+
+// Cleanup removes resources from successful scenarios. Failed scenarios are left
+// intact for debugging. Godog's AfterScenario hook cannot return cleanup errors.
+func (s *Scenario) Cleanup(scenarioErr error) {
+	if scenarioErr != nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := kubernetes.CleanupScenario(ctx, kubernetes.KubeClient, s.Namespace, s.IngressName); err != nil {
+		klog.Errorf("scenario cleanup: %v", err)
+	}
 }
 
 // CaptureRoundTrip will perform an HTTP request and return the CapturedRequest and CapturedResponse tuple

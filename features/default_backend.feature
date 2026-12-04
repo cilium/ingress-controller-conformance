@@ -19,6 +19,7 @@ Feature: Default backend
     Then The Ingress status shows the IP address or FQDN where it is exposed
 
   Scenario Outline: An Ingress with no rules should send all requests to the default backend
+    Given the default backend "echo-service" is reachable at http://"<host>"/"<path>"
     When I send a "<method>" request to http://"<host>"/"<path>"
     Then the response status-code must be 200
     And the response must be served by the "echo-service" service

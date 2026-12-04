@@ -20,7 +20,6 @@ import (
 	"github.com/cucumber/godog"
 	"github.com/cucumber/messages-go/v10"
 
-	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 	tstate "sigs.k8s.io/ingress-controller-conformance/test/state"
 )
 
@@ -40,10 +39,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) { {{- range .NewFunctions }}
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		// delete namespace and all the content only if there was no failure
-		if err == nil {
-			_ = kubernetes.DeleteNamespace(kubernetes.KubeClient, state.Namespace)
-		}
+		state.Cleanup(err)
 	})
 }
 {{ range .NewFunctions }}

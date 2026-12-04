@@ -43,10 +43,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		// delete namespace and all the content only if there was no failure
-		if err == nil {
-			_ = kubernetes.DeleteNamespace(kubernetes.KubeClient, state.Namespace)
-		}
+		state.Cleanup(err)
 	})
 }
 
