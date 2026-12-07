@@ -117,13 +117,49 @@ func NewNamespace(c kubernetes.Interface) (string, error) {
 
 // DeleteNamespace deletes a namespace and all the objects inside
 func DeleteNamespace(c kubernetes.Interface, namespace string) error {
+	return deleteNamespace(context.TODO(), c, namespace)
+}
+
+func deleteNamespace(ctx context.Context, c kubernetes.Interface, namespace string) error {
 	grace := int64(0)
 	pb := metav1.DeletePropagationBackground
 
-	return c.CoreV1().Namespaces().Delete(context.TODO(), namespace, metav1.DeleteOptions{
+	return c.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{
 		GracePeriodSeconds: &grace,
 		PropagationPolicy:  &pb,
 	})
+}
+
+// CleanupScenario removes the Ingress before requesting deletion of its namespace.
+// This keeps the backends alive while the Ingress is being deleted.
+func CleanupScenario(ctx context.Context, c kubernetes.Interface, namespace, ingressName string) error {
+	if namespace == "" {
+		return nil
+	}
+	if ingressName != "" {
+		ingresses := c.NetworkingV1().Ingresses(namespace)
+		err := ingresses.Delete(ctx, ingressName, metav1.DeleteOptions{})
+		if err != nil && !apierrs.IsNotFound(err) {
+			return fmt.Errorf("delete Ingress %s/%s: %w", namespace, ingressName, err)
+		}
+		if err == nil {
+			err = wait.PollImmediateUntil(250*time.Millisecond, func() (bool, error) {
+				_, err := ingresses.Get(ctx, ingressName, metav1.GetOptions{})
+				if apierrs.IsNotFound(err) {
+					return true, nil
+				}
+				return false, err
+			}, ctx.Done())
+			if err != nil {
+				return fmt.Errorf("wait for deletion of Ingress %s/%s: %w", namespace, ingressName, err)
+			}
+		}
+	}
+
+	if err := deleteNamespace(ctx, c, namespace); err != nil && !apierrs.IsNotFound(err) {
+		return fmt.Errorf("delete scenario namespace %s: %w", namespace, err)
+	}
+	return nil
 }
 
 // CleanupNamespaces removes namespaces created by conformance tests

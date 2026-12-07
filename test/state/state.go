@@ -17,11 +17,13 @@ limitations under the License.
 package state
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
 
 	"sigs.k8s.io/ingress-controller-conformance/test/http"
+	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 )
 
 var (
@@ -44,6 +46,18 @@ type Scenario struct {
 // New creates a new state to use in a test Scenario
 func New() *Scenario {
 	return &Scenario{}
+}
+
+// Cleanup removes resources from successful scenarios. Failed scenarios are left
+// intact for debugging. Cleanup errors are reported to the runner by the hook.
+func (s *Scenario) Cleanup(scenarioErr error) error {
+	if scenarioErr != nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return kubernetes.CleanupScenario(ctx, kubernetes.KubeClient, s.Namespace, s.IngressName)
 }
 
 // CaptureRoundTrip will perform an HTTP request and return the CapturedRequest and CapturedResponse tuple

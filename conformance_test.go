@@ -18,6 +18,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -102,9 +103,18 @@ func setup() error {
 	return nil
 }
 
+type scenarioInitializer func(*godog.ScenarioContext, func(error))
+
+type scenarioCleanupError struct {
+	err error
+}
+
+func (e *scenarioCleanupError) Error() string { return e.err.Error() }
+func (e *scenarioCleanupError) Unwrap() error { return e.err }
+
 // Generated code. DO NOT EDIT.
 var (
-	features = map[string]func(*godog.ScenarioContext){
+	features = map[string]scenarioInitializer{
 		"features/default_backend.feature": defaultbackend.InitializeScenario,
 		"features/host_rules.feature":      hostrules.InitializeScenario,
 		"features/path_rules.feature":      pathrules.InitializeScenario,
@@ -118,7 +128,8 @@ func TestSuite(t *testing.T) {
 	for feature, scenarioContext := range features {
 		err := testFeature(feature, scenarioContext)
 		if err != nil {
-			if godogStopOnFailure {
+			var cleanupErr *scenarioCleanupError
+			if godogStopOnFailure || errors.As(err, &cleanupErr) {
 				t.Fatal(err)
 			}
 
@@ -131,7 +142,7 @@ func TestSuite(t *testing.T) {
 	}
 }
 
-func testFeature(feature string, scenarioInitializer func(*godog.ScenarioContext)) error {
+func testFeature(feature string, initialize scenarioInitializer) error {
 	var testOutput io.Writer
 	// default output is stdout
 	testOutput = os.Stdout
@@ -161,11 +172,22 @@ func testFeature(feature string, scenarioInitializer func(*godog.ScenarioContext
 		Concurrency:   1, // do not run tests concurrently
 	}
 
+	var cleanupErr error
 	exitCode := godog.TestSuite{
-		Name:                "conformance",
-		ScenarioInitializer: scenarioInitializer,
-		Options:             &opts,
+		Name: "conformance",
+		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
+			// This Godog version can't return errors from AfterScenario. With
+			// concurrency 1, a failed cleanup can block the next initializer
+			// before it registers any setup hooks or executable steps.
+			if cleanupErr == nil {
+				initialize(ctx, func(err error) { cleanupErr = err })
+			}
+		},
+		Options: &opts,
 	}.Run()
+	if cleanupErr != nil {
+		return &scenarioCleanupError{fmt.Errorf("scenario cleanup failed in %s: %w", feature, cleanupErr)}
+	}
 	if exitCode > 0 {
 		return fmt.Errorf("unexpected exit code testing %v: %v", feature, exitCode)
 	}

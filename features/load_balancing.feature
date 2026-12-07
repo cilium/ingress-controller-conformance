@@ -17,5 +17,5 @@ Feature: Load Balancing
     Then The backend deployment "echo-service" for the ingress resource is scaled to 10
 
   Scenario Outline: An Ingress with no rules should send all requests to the default backend and
-    When I send 100 requests to "http://load-balancing"
+    When I send 100 requests to "http://load-balancing" using backend "echo-service"
     Then all the responses status-code must be 200 and the response body should contain the IP address of 10 different Kubernetes pods

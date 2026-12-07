@@ -21,7 +21,6 @@ import (
 
 	"github.com/cucumber/godog"
 	"github.com/cucumber/messages-go/v10"
-
 	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 	tstate "sigs.k8s.io/ingress-controller-conformance/test/state"
 )
@@ -34,10 +33,11 @@ var (
 // by hand but rather through make codegen. DO NOT EDIT.
 
 // InitializeScenario configures the Feature to test
-func InitializeScenario(ctx *godog.ScenarioContext) {
+func InitializeScenario(ctx *godog.ScenarioContext, reportCleanupError func(error)) {
 	ctx.Step(`^a new random namespace$`, aNewRandomNamespace)
 	ctx.Step(`^an Ingress resource named "([^"]*)" with this spec:$`, anIngressResourceNamedWithThisSpec)
 	ctx.Step(`^The Ingress status shows the IP address or FQDN where it is exposed$`, theIngressStatusShowsTheIPAddressOrFQDNWhereItIsExposed)
+	ctx.Step(`^the default backend "([^"]*)" is reachable at http:\/\/"([^"]*)"\/"([^"]*)"$`, theDefaultBackendIsReachableAtHttp)
 	ctx.Step(`^I send a "([^"]*)" request to http:\/\/"([^"]*)"\/"([^"]*)"$`, iSendARequestToHttp)
 	ctx.Step(`^the response status-code must be (\d+)$`, theResponseStatuscodeMustBe)
 	ctx.Step(`^the response must be served by the "([^"]*)" service$`, theResponseMustBeServedByTheService)
@@ -53,9 +53,8 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		// delete namespace and all the content only if there was no failure
-		if err == nil {
-			_ = kubernetes.DeleteNamespace(kubernetes.KubeClient, state.Namespace)
+		if err := state.Cleanup(err); err != nil {
+			reportCleanupError(err)
 		}
 	})
 }
@@ -110,7 +109,7 @@ func theResponseStatuscodeMustBe(statusCode int) error {
 }
 
 func theResponseMustBeServedByTheService(service string) error {
-	return state.AssertServedBy(service)
+	return state.CheckBackend(state.CapturedRequest, service)
 }
 
 func theResponseProtoMustBe(proto string) error {
@@ -164,4 +163,8 @@ func assertHeaderTable(headerTable *messages.PickleStepArgument_PickleTable, ass
 	}
 
 	return nil
+}
+
+func theDefaultBackendIsReachableAtHttp(service, hostname, path string) error {
+	return state.WaitForBackend(service, "http", hostname, path)
 }

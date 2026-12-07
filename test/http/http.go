@@ -17,6 +17,7 @@ limitations under the License.
 package http
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -64,6 +65,11 @@ type CapturedResponse struct {
 
 // CaptureRoundTrip will perform an HTTP request and return the CapturedRequest and CapturedResponse tuple
 func CaptureRoundTrip(method, scheme, hostname, path, location string) (*CapturedRequest, *CapturedResponse, error) {
+	return CaptureRoundTripContext(context.Background(), method, scheme, hostname, path, location)
+}
+
+// CaptureRoundTripContext performs a round trip within the caller's context, including redirects.
+func CaptureRoundTripContext(ctx context.Context, method, scheme, hostname, path, location string) (*CapturedRequest, *CapturedResponse, error) {
 	var capturedTLSHostname string
 	var certificate *x509.Certificate
 
@@ -89,6 +95,8 @@ func CaptureRoundTrip(method, scheme, hostname, path, location string) (*Capture
 		},
 	}
 
+	defer tr.CloseIdleConnections()
+
 	if scheme == "https" && hostname != "" {
 		tr.TLSClientConfig.ServerName = hostname
 	}
@@ -103,7 +111,7 @@ func CaptureRoundTrip(method, scheme, hostname, path, location string) (*Capture
 
 	url := fmt.Sprintf("%s://%s/%s", scheme, location, strings.TrimPrefix(path, "/"))
 
-	req, err := http.NewRequest(method, url, nil)
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,7 +153,7 @@ func CaptureRoundTrip(method, scheme, hostname, path, location string) (*Capture
 			return nil, nil, err
 		}
 
-		return CaptureRoundTrip(method, redirectURL.Scheme, redirectURL.Hostname(), redirectURL.Path, location)
+		return CaptureRoundTripContext(ctx, method, redirectURL.Scheme, redirectURL.Hostname(), redirectURL.Path, location)
 	}
 
 	capReq := CapturedRequest{}
