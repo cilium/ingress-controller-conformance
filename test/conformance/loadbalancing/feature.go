@@ -39,12 +39,12 @@ var (
 // by hand but rather through make codegen. DO NOT EDIT.
 
 // InitializeScenario configures the Feature to test
-func InitializeScenario(ctx *godog.ScenarioContext) {
+func InitializeScenario(ctx *godog.ScenarioContext, reportCleanupError func(error)) {
 	ctx.Step(`^a new random namespace$`, aNewRandomNamespace)
 	ctx.Step(`^an Ingress resource named "([^"]*)" with this spec:$`, anIngressResourceNamedWithThisSpec)
 	ctx.Step(`^The Ingress status shows the IP address or FQDN where it is exposed$`, theIngressStatusShowsTheIPAddressOrFQDNWhereItIsExposed)
 	ctx.Step(`^The backend deployment "([^"]*)" for the ingress resource is scaled to (\d+)$`, theBackendDeploymentForTheIngressResourceIsScaledTo)
-	ctx.Step(`^I send (\d+) requests to "([^"]*)"$`, iSendRequestsTo)
+	ctx.Step(`^I send (\d+) requests to "([^"]*)" using backend "([^"]*)"$`, iSendRequestsToUsingBackend)
 	ctx.Step(`^all the responses status-code must be (\d+) and the response body should contain the IP address of (\d+) different Kubernetes pods$`, allTheResponsesStatuscodeMustBeAndTheResponseBodyShouldContainTheIPAddressOfDifferentKubernetesPods)
 
 	ctx.BeforeScenario(func(*godog.Scenario) {
@@ -53,7 +53,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		state.Cleanup(err)
+		if err := state.Cleanup(err); err != nil {
+			reportCleanupError(err)
+		}
 	})
 }
 
@@ -98,16 +100,23 @@ func theIngressStatusShowsTheIPAddressOrFQDNWhereItIsExposed() error {
 	return err
 }
 
-func iSendRequestsTo(totalRequest int, rawURL string) error {
+func iSendRequestsToUsingBackend(totalRequest int, rawURL, service string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
+		return err
+	}
+
+	if err := state.WaitForBackend(service, u.Scheme, u.Host, u.Path); err != nil {
 		return err
 	}
 
 	for iteration := 1; iteration <= totalRequest; iteration++ {
 		capturedRequest, capturedResponse, err := http.CaptureRoundTrip("GET", u.Scheme, u.Host, u.Path, state.IPOrFQDN)
 		if err != nil {
-			return err
+			return fmt.Errorf("load-balancing request %d: %w", iteration, err)
+		}
+		if err := state.CheckBackend(capturedRequest, service); err != nil {
+			return fmt.Errorf("load-balancing request %d (HTTP %d): %w", iteration, capturedResponse.StatusCode, err)
 		}
 
 		if resultStatus[capturedResponse.StatusCode] == nil {

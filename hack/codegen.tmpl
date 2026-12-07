@@ -31,7 +31,7 @@ var (
 // by hand but rather through make codegen. DO NOT EDIT.
 
 // InitializeScenario configures the Feature to test
-func InitializeScenario(ctx *godog.ScenarioContext) { {{- range .NewFunctions }}
+func InitializeScenario(ctx *godog.ScenarioContext, reportCleanupError func(error)) { {{- range .NewFunctions }}
 	ctx.Step({{ backticked .Expr | unescape }}, {{ .Name }}){{end}}
 
 	ctx.BeforeScenario(func(*godog.Scenario) {
@@ -39,7 +39,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) { {{- range .NewFunctions }}
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		state.Cleanup(err)
+		if err := state.Cleanup(err); err != nil {
+			reportCleanupError(err)
+		}
 	})
 }
 {{ range .NewFunctions }}

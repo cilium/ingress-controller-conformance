@@ -34,7 +34,7 @@ var (
 // by hand but rather through make codegen. DO NOT EDIT.
 
 // InitializeScenario configures the Feature to test
-func InitializeScenario(ctx *godog.ScenarioContext) {
+func InitializeScenario(ctx *godog.ScenarioContext, reportCleanupError func(error)) {
 	ctx.Step(`^a new random namespace$`, aNewRandomNamespace)
 	ctx.Step(`^a self-signed TLS secret named "([^"]*)" for the "([^"]*)" hostname$`, aSelfsignedTLSSecretNamedForTheHostname)
 	ctx.Step(`^an Ingress resource$`, anIngressResource)
@@ -50,7 +50,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		state.Cleanup(err)
+		if err := state.Cleanup(err); err != nil {
+			reportCleanupError(err)
+		}
 	})
 }
 

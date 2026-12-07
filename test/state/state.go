@@ -22,8 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/klog/v2"
-
 	"sigs.k8s.io/ingress-controller-conformance/test/http"
 	"sigs.k8s.io/ingress-controller-conformance/test/kubernetes"
 )
@@ -51,17 +49,15 @@ func New() *Scenario {
 }
 
 // Cleanup removes resources from successful scenarios. Failed scenarios are left
-// intact for debugging. Godog's AfterScenario hook cannot return cleanup errors.
-func (s *Scenario) Cleanup(scenarioErr error) {
+// intact for debugging. Cleanup errors are reported to the runner by the hook.
+func (s *Scenario) Cleanup(scenarioErr error) error {
 	if scenarioErr != nil {
-		return
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := kubernetes.CleanupScenario(ctx, kubernetes.KubeClient, s.Namespace, s.IngressName); err != nil {
-		klog.Errorf("scenario cleanup: %v", err)
-	}
+	return kubernetes.CleanupScenario(ctx, kubernetes.KubeClient, s.Namespace, s.IngressName)
 }
 
 // CaptureRoundTrip will perform an HTTP request and return the CapturedRequest and CapturedResponse tuple

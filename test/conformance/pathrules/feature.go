@@ -34,7 +34,7 @@ var (
 // by hand but rather through make codegen. DO NOT EDIT.
 
 // InitializeScenario configures the Feature to test
-func InitializeScenario(ctx *godog.ScenarioContext) {
+func InitializeScenario(ctx *godog.ScenarioContext, reportCleanupError func(error)) {
 	ctx.Step(`^an Ingress resource in a new random namespace$`, anIngressResourceInANewRandomNamespace)
 	ctx.Step(`^The Ingress status shows the IP address or FQDN where it is exposed$`, theIngressStatusShowsTheIPAddressOrFQDNWhereItIsExposed)
 	ctx.Step(`^I send a "([^"]*)" request to "([^"]*)"$`, iSendARequestTo)
@@ -47,7 +47,9 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	})
 
 	ctx.AfterScenario(func(_ *messages.Pickle, err error) {
-		state.Cleanup(err)
+		if err := state.Cleanup(err); err != nil {
+			reportCleanupError(err)
+		}
 	})
 }
 

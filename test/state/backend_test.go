@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-package defaultbackend
+package state
 
 import (
 	"context"
@@ -25,11 +25,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	tstate "sigs.k8s.io/ingress-controller-conformance/test/state"
 )
 
-func TestWaitForDefaultBackendRejectsStaleRoutes(t *testing.T) {
+func TestWaitForBackendRejectsStaleRoutes(t *testing.T) {
 	const current = `{"namespace":"new","ingress":"default-backend","service":"echo-service"}`
 	const previous = `{"namespace":"old","ingress":"load-balancing","service":"echo-service"}`
 	var calls int32
@@ -48,10 +46,10 @@ func TestWaitForDefaultBackendRejectsStaleRoutes(t *testing.T) {
 	}))
 	defer server.Close()
 
-	scenario := &tstate.Scenario{Namespace: "new", IngressName: "default-backend", IPOrFQDN: strings.TrimPrefix(server.URL, "http://")}
+	scenario := &Scenario{Namespace: "new", IngressName: "default-backend", IPOrFQDN: strings.TrimPrefix(server.URL, "http://")}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := waitForDefaultBackend(ctx, scenario, "echo-service", "my-host", "resource"); err != nil {
+	if err := scenario.waitForBackend(ctx, "echo-service", "http", "my-host", "resource"); err != nil {
 		t.Fatal(err)
 	}
 	if got := atomic.LoadInt32(&calls); got != 7 {
@@ -62,16 +60,16 @@ func TestWaitForDefaultBackendRejectsStaleRoutes(t *testing.T) {
 	}
 }
 
-func TestWaitForDefaultBackendDeadlineCancelsRequest(t *testing.T) {
+func TestWaitForBackendDeadlineCancelsRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
 	defer server.Close()
-	scenario := &tstate.Scenario{Namespace: "new", IngressName: "default-backend", IPOrFQDN: strings.TrimPrefix(server.URL, "http://")}
+	scenario := &Scenario{Namespace: "new", IngressName: "default-backend", IPOrFQDN: strings.TrimPrefix(server.URL, "http://")}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err := waitForDefaultBackend(ctx, scenario, "echo-service", "my-host", "/")
+	err := scenario.waitForBackend(ctx, "echo-service", "http", "my-host", "/")
 	if err == nil || !strings.Contains(err.Error(), "new/echo-service") {
 		t.Fatalf("expected a timeout with backend identity, got %v", err)
 	}
